@@ -39,11 +39,8 @@ if errorlevel 1 (
     echo EXPO_PUBLIC_BACKEND_URL=https://mail.colorsdev.tech
   ) > ".env"
 )
-call yarn.cmd install
-if errorlevel 1 (
-  call npm.cmd install
-  if errorlevel 1 exit /b 1
-)
+call yarn.cmd install --frozen-lockfile
+if errorlevel 1 exit /b 1
 echo.
 echo === PWA ASSETS ===
 call node .\scripts\generate-pwa-assets.mjs --rebuild-logo
