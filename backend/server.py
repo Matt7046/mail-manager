@@ -17,7 +17,9 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
-from fastapi import FastAPI, APIRouter, File, Form, HTTPException, Query, UploadFile, status
+from protected_fields import protect, protected_update, reveal, column
+from sessions import Sessions
+from fastapi import Response, FastAPI, APIRouter, File, Form, HTTPException, Query, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorClient
 from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr, Field
@@ -59,7 +61,7 @@ db = client[db_name]
 
 SERVER_SECRET = os.environ.get("SERVER_SECRET", "")
 if not SERVER_SECRET:
-    log.warning("SERVER_SECRET empty — set before production")
+    raise RuntimeError("SERVER_SECRET is required")
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -106,7 +108,6 @@ class AuthOk(BaseModel):
 
 class ImapAccountBody(BaseModel):
     email: EmailStr
-    master_password: str
     label: str
     address: EmailStr
     account_type: AccountType = "imap"
@@ -124,7 +125,6 @@ class ImapAccountBody(BaseModel):
 
 class ImapAccountUpdateBody(BaseModel):
     email: EmailStr
-    master_password: str
     label: Optional[str] = None
     address: Optional[EmailStr] = None
     account_type: Optional[AccountType] = None
@@ -160,19 +160,16 @@ class AccountOut(BaseModel):
 
 class OAuthStartBody(BaseModel):
     email: EmailStr
-    master_password: str
 
 
 class OAuthCompleteBody(BaseModel):
     email: EmailStr
-    master_password: str
     code: str
     state: str
 
 
 class PushSubscribeBody(BaseModel):
     email: EmailStr
-    master_password: str
     endpoint: str
     keys: Dict[str, str]
     expiration_time: Optional[float] = None
@@ -200,7 +197,6 @@ def public_account(doc: dict) -> AccountOut:
 
 class MessageFlagsBody(BaseModel):
     email: EmailStr
-    master_password: str
     seen: Optional[bool] = None
     flagged: Optional[bool] = None
     archived: Optional[bool] = None
@@ -208,7 +204,6 @@ class MessageFlagsBody(BaseModel):
 
 class MessageAuthBody(BaseModel):
     email: EmailStr
-    master_password: str
 
 
 class AttachmentIn(BaseModel):
@@ -219,7 +214,6 @@ class AttachmentIn(BaseModel):
 
 class SendBody(BaseModel):
     email: EmailStr
-    master_password: str
     account_id: str
     to: List[str]
     cc: List[str] = []
@@ -234,7 +228,6 @@ class SendBody(BaseModel):
 
 class RuleBody(BaseModel):
     email: EmailStr
-    master_password: str
     name: str
     match_pec_only: bool = False
     match_account_id: Optional[str] = None
@@ -325,21 +318,14 @@ async def resolve_mailbox_creds(acc: dict, vault_email: str) -> Tuple[str, Optio
 
 app = FastAPI(title="Mail Manager API", version="2.0.0")
 api = APIRouter(prefix="/api")
+sessions = Sessions(app, api, "mail")
 
-origins = [
-    o.strip()
-    for o in os.environ.get(
-        "CORS_ORIGINS",
-        "http://localhost:8081,http://localhost:19006,https://mail.colorsdev.tech",
-    ).split(",")
-    if o.strip()
-]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins or ["*"],
+    allow_origins=[sessions.origin],
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type", "X-Colors-App"],
 )
 
 
@@ -388,7 +374,7 @@ async def dedupe_users_by_email() -> int:
 
 
 @api.post("/auth/setup", response_model=AuthOk)
-async def setup(body: SetupBody):
+async def setup(body: SetupBody, response: Response):
     email = body.email.lower()
     if await db.users.find_one({"email": email}, sort=[("created_at", 1), ("_id", 1)]):
         raise HTTPException(400, "Questa email è già registrata. Accedi invece.")
@@ -403,12 +389,14 @@ async def setup(body: SetupBody):
         )
     except DuplicateKeyError:
         raise HTTPException(400, "Questa email è già registrata. Accedi invece.")
+    sessions.issue(response, email)
     return AuthOk(email=email, message="Vault creato")
 
 
 @api.post("/auth/login", response_model=AuthOk)
-async def login(body: LoginBody):
+async def login(body: LoginBody, response: Response):
     await require_user(body.email.lower(), body.master_password)
+    sessions.issue(response, body.email)
     return AuthOk(email=body.email.lower())
 
 
@@ -424,8 +412,8 @@ IMAP_PRESETS = mail_provider.IMAP_PRESETS
 
 
 @api.get("/accounts", response_model=List[AccountOut])
-async def list_accounts(email: EmailStr, master_password: str):
-    await require_user(email.lower(), master_password)
+async def list_accounts(email: EmailStr):
+    sessions.require(email.lower())
     cur = db.accounts.find({"user_email": email.lower()}).sort("created_at", 1)
     return [public_account(d) async for d in cur]
 
@@ -443,7 +431,7 @@ async def imap_presets():
 @api.post("/accounts/imap", response_model=AccountOut)
 async def add_imap_account(body: ImapAccountBody):
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     if not (body.imap_password or "").strip():
         raise HTTPException(400, "Password IMAP richiesta")
     imap_host, imap_port, smtp_host, smtp_port = apply_provider_hosts(
@@ -502,7 +490,7 @@ async def add_imap_account(body: ImapAccountBody):
 @api.put("/accounts/{account_id}", response_model=AccountOut)
 async def update_imap_account(account_id: str, body: ImapAccountUpdateBody):
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     from bson import ObjectId
     from bson.errors import InvalidId
 
@@ -578,7 +566,7 @@ async def oauth_providers_status():
 @api.post("/accounts/oauth/{provider}/start")
 async def oauth_start(provider: Literal["google", "microsoft"], body: OAuthStartBody):
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     if not oauth_mail.provider_configured(provider):
         raise HTTPException(
             501,
@@ -605,7 +593,7 @@ async def oauth_start(provider: Literal["google", "microsoft"], body: OAuthStart
 @api.post("/accounts/oauth/{provider}/complete", response_model=AccountOut)
 async def oauth_complete(provider: Literal["google", "microsoft"], body: OAuthCompleteBody):
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     if not oauth_mail.provider_configured(provider):
         raise HTTPException(501, f"{provider} OAuth non configurato")
 
@@ -626,7 +614,7 @@ async def oauth_complete(provider: Literal["google", "microsoft"], body: OAuthCo
             provider, tokens["access_token"], tokens.get("id_token")
         )
     except Exception as exc:
-        log.exception("OAuth complete failed")
+        log.error("oauth_complete: error")
         raise HTTPException(400, f"OAuth fallito: {exc}") from exc
 
     defaults = oauth_mail.provider_mailbox_defaults(provider)
@@ -658,11 +646,11 @@ async def oauth_complete(provider: Literal["google", "microsoft"], body: OAuthCo
 
 
 @api.delete("/accounts/{account_id}")
-async def delete_account(account_id: str, email: EmailStr, master_password: str):
+async def delete_account(account_id: str, email: EmailStr):
     from bson import ObjectId
     from bson.errors import InvalidId
 
-    await require_user(email.lower(), master_password)
+    sessions.require(email.lower())
     try:
         oid = ObjectId(account_id)
     except InvalidId as exc:
@@ -675,13 +663,13 @@ async def delete_account(account_id: str, email: EmailStr, master_password: str)
 
 
 @api.post("/accounts/{account_id}/test")
-async def test_account(account_id: str, email: EmailStr, master_password: str):
+async def test_account(account_id: str, email: EmailStr):
     """Probe IMAP reale."""
     import asyncio
     from bson import ObjectId
     from bson.errors import InvalidId
 
-    await require_user(email.lower(), master_password)
+    sessions.require(email.lower())
     try:
         oid = ObjectId(account_id)
     except InvalidId as exc:
@@ -747,7 +735,6 @@ async def test_account(account_id: str, email: EmailStr, master_password: str):
 @api.get("/messages")
 async def list_messages(
     email: EmailStr,
-    master_password: str,
     account: Optional[str] = None,
     q: Optional[str] = None,
     unread: Optional[bool] = None,
@@ -756,7 +743,7 @@ async def list_messages(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=200),
 ):
-    await require_user(email.lower(), master_password)
+    sessions.require(email.lower())
     email_l = email.lower()
     filt: Dict[str, Any] = {"user_email": email_l}
     if account:
@@ -815,30 +802,32 @@ async def list_messages(
             pec_or.append({"account_id": {"$in": pec_acc_ids}})
         and_clauses.append({"$or": pec_or})
 
-    if q:
-        and_clauses.append(
-            {
-                "$or": [
-                    {"subject": {"$regex": q, "$options": "i"}},
-                    {"from_addr": {"$regex": q, "$options": "i"}},
-                    {"snippet": {"$regex": q, "$options": "i"}},
-                ]
-            }
-        )
-
     if and_clauses:
         filt["$and"] = and_clauses
 
     skip = (page - 1) * limit
-    total = await db.messages.count_documents(filt)
-    cur = (
-        db.messages.find(filt)
-        .sort("date", -1)
-        .skip(skip)
-        .limit(limit)
-    )
+    # Search only this user's filtered mailbox. Exclude bodies and binary parts.
+    visible = ("subject", "from_addr", "to_addrs", "snippet")
+    projection = {name: 1 for name in (*visible, "account_id", "is_pec", "flags",
+                                      "priority", "folder", "date", "has_attachments")}
+    projection.update({column(k): 1 for k in visible})
+    cur = db.messages.find(filt, projection).sort("date", -1)
+    if q:
+        total = 0
+    else:
+        total = await db.messages.count_documents(filt)
+        cur = cur.skip(skip).limit(limit)
     items = []
-    async for m in cur:
+    key = enc_key(email_l)
+    async for stored in cur:
+        m = reveal(stored, key)
+        if q:
+            if not any(q.casefold() in str(m.get(k) or "").casefold()
+                       for k in ("subject", "from_addr", "snippet")):
+                continue
+            total += 1
+            if total <= skip or len(items) >= limit:
+                continue
         raw_pec = m.get("is_pec")
         is_pec = bool(raw_pec in (True, 1, "1", "true")) or (
             str(m.get("account_id") or "") in pec_acc_set
@@ -866,13 +855,13 @@ async def list_messages(
 
 
 @api.get("/messages/{message_id}")
-async def get_message(message_id: str, email: EmailStr, master_password: str):
+async def get_message(message_id: str, email: EmailStr):
     import asyncio
     from bson import ObjectId
     from bson.errors import InvalidId
 
     email_l = email.lower()
-    await require_user(email_l, master_password)
+    sessions.require(email_l)
     try:
         oid = ObjectId(message_id)
     except InvalidId as exc:
@@ -880,6 +869,7 @@ async def get_message(message_id: str, email: EmailStr, master_password: str):
     m = await db.messages.find_one({"_id": oid, "user_email": email_l})
     if not m:
         raise HTTPException(404, "Messaggio non trovato")
+    m = reveal(m, enc_key(email_l))
     # Apertura messaggio → segna come letta
     flags = m.get("flags") or {}
     if flags.get("seen") is not True:
@@ -952,17 +942,13 @@ async def get_message(message_id: str, email: EmailStr, master_password: str):
                     }
                     if fetched.get("message_id"):
                         hydrate["message_id"] = fetched["message_id"]
-                    await db.messages.update_one({"_id": oid}, {"$set": hydrate})
+                    await db.messages.update_one({"_id": oid}, protected_update(hydrate, enc_key(email_l)))
                     m = {**m, **hydrate}
                     body = text_f
                     html_body = html_f or ""
                     flags = imap_flags
             except Exception:
-                log.exception(
-                    "Idratazione corpo fallita msg=%s uid=%s",
-                    message_id,
-                    m.get("imap_uid"),
-                )
+                log.error("get_message: error")
 
     if html_body and (not body or len(body) < 40):
         derived = mail_provider._html_to_text(html_body)
@@ -1021,7 +1007,6 @@ async def download_attachment(
     message_id: str,
     att_index: int,
     email: EmailStr,
-    master_password: str,
     filename: Optional[str] = None,
 ):
     """Scarica un allegato dal provider IMAP (on-demand)."""
@@ -1032,7 +1017,7 @@ async def download_attachment(
     from urllib.parse import quote
 
     email_l = email.lower()
-    await require_user(email_l, master_password)
+    sessions.require(email_l)
     if att_index < 0:
         raise HTTPException(400, "Indice allegato non valido")
     try:
@@ -1042,6 +1027,8 @@ async def download_attachment(
     m = await db.messages.find_one({"_id": oid, "user_email": email_l})
     if not m:
         raise HTTPException(404, "Messaggio non trovato")
+
+    m = reveal(m, enc_key(email_l))
 
     def _file_response(raw: bytes, fname: str, ctype: str):
         if not raw:
@@ -1118,7 +1105,7 @@ async def download_attachment(
     except HTTPException:
         raise
     except Exception as exc:
-        log.exception("Download allegato fallito msg=%s idx=%s", message_id, att_index)
+        log.error("download_attachment: error")
         raise HTTPException(400, f"Download fallito: {exc}") from exc
 
     return _file_response(
@@ -1134,7 +1121,7 @@ async def trash_message(message_id: str, body: MessageAuthBody):
     from bson.errors import InvalidId
 
     email_l = body.email.lower()
-    await require_user(email_l, body.master_password)
+    sessions.require(email_l)
     try:
         oid = ObjectId(message_id)
     except InvalidId as exc:
@@ -1154,7 +1141,7 @@ async def restore_message(message_id: str, body: MessageAuthBody):
     from bson.errors import InvalidId
 
     email_l = body.email.lower()
-    await require_user(email_l, body.master_password)
+    sessions.require(email_l)
     try:
         oid = ObjectId(message_id)
     except InvalidId as exc:
@@ -1173,14 +1160,14 @@ async def restore_message(message_id: str, body: MessageAuthBody):
 
 @api.delete("/messages/{message_id}")
 async def delete_message_permanent(
-    message_id: str, email: EmailStr, master_password: str
+    message_id: str, email: EmailStr
 ):
     """Eliminazione definitiva (consentita solo dal cestino)."""
     from bson import ObjectId
     from bson.errors import InvalidId
 
     email_l = email.lower()
-    await require_user(email_l, master_password)
+    sessions.require(email_l)
     try:
         oid = ObjectId(message_id)
     except InvalidId as exc:
@@ -1201,7 +1188,7 @@ async def set_flags(message_id: str, body: MessageFlagsBody):
     from bson import ObjectId
     from bson.errors import InvalidId
 
-    await require_user(body.email.lower(), body.master_password)
+    sessions.require(body.email.lower())
     try:
         oid = ObjectId(message_id)
     except InvalidId as exc:
@@ -1272,12 +1259,7 @@ async def _deliver_and_store_sent(
         if not raw_b64:
             raw_b64 = _b64.b64encode(raw).decode("ascii")
         size = len(raw)
-        log.info(
-            "Send allegato name=%s size=%s b64_len=%s",
-            a.get("filename"),
-            size,
-            len(raw_b64),
-        )
+        log.info("_deliver_and_store_sent: info")
         smtp_atts.append(
             {
                 "filename": a["filename"],
@@ -1318,7 +1300,7 @@ async def _deliver_and_store_sent(
         send_status = "sent"
         send_error = None
     except Exception as exc:
-        log.exception("SMTP send failed")
+        log.error("_deliver_and_store_sent: error")
         send_status = "failed"
         send_error = str(exc)
 
@@ -1355,7 +1337,7 @@ async def _deliver_and_store_sent(
         "reply_to_message_id": reply_to_message_id,
         "created_at": now,
     }
-    res = await db.messages.insert_one(doc)
+    res = await db.messages.insert_one(protect(doc, enc_key(email)))
     await db.outbox.insert_one(
         {
             "message_id": str(res.inserted_id),
@@ -1402,7 +1384,7 @@ async def send_message(body: SendBody):
     import base64 as _b64
 
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     try:
         oid = ObjectId(body.account_id)
     except InvalidId as exc:
@@ -1470,7 +1452,6 @@ async def send_message(body: SendBody):
 @api.post("/messages/send-form")
 async def send_message_form(
     email: str = Form(...),
-    master_password: str = Form(...),
     account_id: str = Form(...),
     to: str = Form(...),
     subject: str = Form(""),
@@ -1488,7 +1469,7 @@ async def send_message_form(
     import base64 as _b64
 
     email_l = email.lower().strip()
-    await require_user(email_l, master_password)
+    sessions.require(email_l)
     try:
         oid = ObjectId(account_id)
     except InvalidId as exc:
@@ -1539,7 +1520,7 @@ async def send_message_form(
                 "size": len(raw),
             }
         )
-        log.info("Upload form allegato name=%s bytes=%s", name, len(raw))
+        log.info("send_message_form: info")
 
     return await _deliver_and_store_sent(
         email=email_l,
@@ -1559,9 +1540,9 @@ async def send_message_form(
 
 
 @api.get("/messages/{message_id}/export")
-async def export_message(message_id: str, email: EmailStr, master_password: str):
+async def export_message(message_id: str, email: EmailStr):
     """v2 stub: metadati per ZIP legale (file ZIP reale in worker successivo)."""
-    detail = await get_message(message_id, email, master_password)
+    detail = await get_message(message_id, email)
     return {
         "export_ready": False,
         "format": "zip",
@@ -1575,8 +1556,8 @@ async def export_message(message_id: str, email: EmailStr, master_password: str)
 
 
 @api.get("/rules")
-async def list_rules(email: EmailStr, master_password: str):
-    await require_user(email.lower(), master_password)
+async def list_rules(email: EmailStr):
+    sessions.require(email.lower())
     cur = db.rules.find({"user_email": email.lower()})
     return [
         {
@@ -1595,7 +1576,7 @@ async def list_rules(email: EmailStr, master_password: str):
 @api.post("/rules")
 async def create_rule(body: RuleBody):
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     doc = {
         "user_email": email,
         "name": body.name,
@@ -1720,10 +1701,10 @@ async def sync_accounts_for_user(
                     "updated_at": datetime.utcnow(),
                 }
                 if existing:
-                    await db.messages.update_one({"_id": existing["_id"]}, {"$set": payload})
+                    await db.messages.update_one({"_id": existing["_id"]}, protected_update(payload, enc_key(email_l)))
                 else:
                     payload["created_at"] = datetime.utcnow()
-                    await db.messages.insert_one(payload)
+                    await db.messages.insert_one(protect(payload, enc_key(email_l)))
                     # Push solo per nuove ricevute, non per sync Sent
                     if not is_sent:
                         inserted += 1
@@ -1761,7 +1742,7 @@ async def sync_accounts_for_user(
                 },
             )
         except Exception as exc:
-            log.exception("IMAP sync failed for %s", acc.get("address"))
+            log.error("sync_accounts_for_user: error")
             errors.append(f"{acc.get('address')}: {exc}")
             await db.accounts.update_one(
                 {"_id": acc["_id"]},
@@ -1808,7 +1789,7 @@ async def _purge_dead_push_subs(email_l: str, dead: List[str]) -> int:
     )
     removed = int(res.deleted_count or 0)
     if removed:
-        log.info("Push: rimosse %s subscription scadute per %s", removed, email_l)
+        log.info("_purge_dead_push_subs: info")
     return removed
 
 
@@ -1816,49 +1797,37 @@ async def notify_user_new_mail(
     email_l: str, inserted: int, previews: List[Dict[str, str]]
 ) -> None:
     if not push_notify.vapid_configured():
-        log.warning("Push nuova mail saltata: VAPID non configurato (%s)", email_l)
+        log.warning("notify_user_new_mail: warning")
         return
     first = previews[0] if previews else {}
     pec = first.get("is_pec") == "1"
     title = "Nuova PEC" if pec and inserted == 1 else (
         f"{inserted} nuove email" if inserted > 1 else "Nuova email"
     )
-    body = first.get("subject") or "Hai ricevuto un nuovo messaggio"
-    if first.get("from"):
-        body = f"Da {first['from']}: {body}"
-    if first.get("account"):
-        body = f"[{first['account']}] {body}"
+    body = "Apri Mail Manager per leggere i messaggi."
 
     subs = await _load_push_subs(email_l)
     if not subs:
-        log.info("Push nuova mail: nessuna subscription per %s (+%s)", email_l, inserted)
+        log.info("notify_user_new_mail: info")
         return
     dead, ok, fail = push_notify.notify_new_mail(
         subs, title=title, body=body[:180], url="/", tag="new-mail"
     )
     await _purge_dead_push_subs(email_l, dead)
-    log.info(
-        "Push nuova mail user=%s inserted=%s subs=%s ok=%s fail=%s dead=%s",
-        email_l,
-        inserted,
-        len(subs),
-        ok,
-        fail,
-        len(dead),
-    )
+    log.info("notify_user_new_mail: info")
 
 
 @api.post("/sync/run")
-async def sync_run(email: EmailStr, master_password: str, account_id: Optional[str] = None):
+async def sync_run(email: EmailStr, account_id: Optional[str] = None):
     """Scarica INBOX via IMAP e upserta i messaggi."""
     email_l = email.lower()
-    await require_user(email_l, master_password)
+    sessions.require(email_l)
     return await sync_accounts_for_user(email_l, account_id, notify=True)
 
 
 @api.get("/sync/status")
-async def sync_status(email: EmailStr, master_password: str):
-    await require_user(email.lower(), master_password)
+async def sync_status(email: EmailStr):
+    sessions.require(email.lower())
     accounts = []
     async for acc in db.accounts.find({"user_email": email.lower()}):
         accounts.append(
@@ -1890,7 +1859,7 @@ async def push_vapid_public_key():
 @api.post("/push/subscribe")
 async def push_subscribe(body: PushSubscribeBody):
     email = body.email.lower()
-    await require_user(email, body.master_password)
+    sessions.require(email)
     if not body.endpoint or not body.keys.get("p256dh") or not body.keys.get("auth"):
         raise HTTPException(400, "Subscription incompleta")
     host = ""
@@ -1918,13 +1887,12 @@ async def push_subscribe(body: PushSubscribeBody):
         },
         upsert=True,
     )
-    log.info("Push subscribe user=%s host=%s", email, host or "?")
+    log.info("push_subscribe: info")
     return {"ok": True, "endpoint_host": host}
 
 
 class PushTestBody(BaseModel):
     email: EmailStr
-    master_password: str
 
 
 @api.post("/push/test")
@@ -1933,8 +1901,8 @@ async def push_test(_body: PushTestBody):
     raise HTTPException(410, "Notifica di prova disabilitata")
 
 @api.delete("/push/subscribe")
-async def push_unsubscribe(email: EmailStr, master_password: str, endpoint: str):
-    await require_user(email.lower(), master_password)
+async def push_unsubscribe(email: EmailStr, endpoint: str):
+    sessions.require(email.lower())
     await db.push_subscriptions.delete_one(
         {"user_email": email.lower(), "endpoint": endpoint}
     )
@@ -1942,9 +1910,9 @@ async def push_unsubscribe(email: EmailStr, master_password: str, endpoint: str)
 
 
 @api.post("/dev/seed_demo")
-async def seed_demo(email: EmailStr, master_password: str):
+async def seed_demo(email: EmailStr):
     """Disabilitato: i messaggi demo non sono più supportati."""
-    await require_user(email.lower(), master_password)
+    sessions.require(email.lower())
     raise HTTPException(
         status.HTTP_410_GONE,
         "Seed demo disabilitato. Usa /api/dev/purge_demo_messages per rimuovere i vecchi demo.",
@@ -1952,10 +1920,10 @@ async def seed_demo(email: EmailStr, master_password: str):
 
 
 @api.post("/dev/purge_demo_messages")
-async def purge_demo_messages(email: EmailStr, master_password: str):
+async def purge_demo_messages(email: EmailStr):
     """Elimina messaggi demo (soggetti noti) per l'utente autenticato."""
     email_l = email.lower()
-    await require_user(email_l, master_password)
+    sessions.require(email_l)
     demo_subjects = [
         "Benvenuto in Mail Manager",
         "PEC: Avviso di prova",
@@ -2059,7 +2027,7 @@ async def peek_and_notify_for_user(email_l: str) -> Dict[str, Any]:
                     "created_at": datetime.utcnow(),
                     "updated_at": datetime.utcnow(),
                 }
-                await db.messages.insert_one(payload)
+                await db.messages.insert_one(protect(payload, enc_key(email_l)))
                 notified += 1
                 if len(previews) < 5:
                     previews.append(
@@ -2078,7 +2046,7 @@ async def peek_and_notify_for_user(email_l: str) -> Dict[str, Any]:
         except HTTPException as exc:
             errors.append(f"{acc.get('address')}: {exc.detail}")
         except Exception as exc:
-            log.warning("Peek notify fallito %s: %s", acc.get("address"), exc)
+            log.warning("peek_and_notify_for_user: warning")
             errors.append(f"{acc.get('address')}: {exc}")
 
     if notified > 0 and previews:
@@ -2098,11 +2066,7 @@ async def background_sync_loop():
 
     notify_every = max(5, int(os.environ.get("NOTIFY_POLL_SECONDS") or 5))
     sync_every = max(60, int(os.environ.get("SYNC_INTERVAL_SECONDS") or 120))
-    log.info(
-        "Background: notify ogni %ss, full sync ogni %ss",
-        notify_every,
-        sync_every,
-    )
+    log.info("background_sync_loop: info")
     await asyncio.sleep(8)
     last_full_sync = 0.0
     while True:
@@ -2115,13 +2079,9 @@ async def background_sync_loop():
                 try:
                     result = await peek_and_notify_for_user(email_l)
                     if result.get("notified"):
-                        log.info(
-                            "Peek notify %s: +%s",
-                            email_l,
-                            result["notified"],
-                        )
+                        log.info("background_sync_loop: info")
                 except Exception:
-                    log.exception("Peek notify fallito per %s", email_l)
+                    log.error("background_sync_loop: error")
 
             now = time.monotonic()
             if now - last_full_sync >= sync_every:
@@ -2132,16 +2092,12 @@ async def background_sync_loop():
                         # notify=False: le push le fa già il peek
                         result = await sync_accounts_for_user(email_l, notify=False)
                         if result.get("messages_inserted"):
-                            log.info(
-                                "Background sync %s: +%s messaggi",
-                                email_l,
-                                result["messages_inserted"],
-                            )
+                            log.info("background_sync_loop: info")
                     except Exception:
-                        log.exception("Background sync fallito per %s", email_l)
+                        log.error("background_sync_loop: error")
                 last_full_sync = now
         except Exception:
-            log.exception("Background loop error")
+            log.error("background_sync_loop: error")
 
         elapsed = time.monotonic() - loop_started
         await asyncio.sleep(max(1.0, notify_every - elapsed))
@@ -2178,9 +2134,6 @@ async def startup():
     global _sync_task
     import asyncio
 
-    removed = await dedupe_users_by_email()
-    if removed:
-        log.info("Removed %s duplicate user document(s)", removed)
     await db.users.create_index("email", unique=True)
     await db.accounts.create_index([("user_email", 1), ("address", 1)])
     await db.messages.create_index([("user_email", 1), ("date", -1)])
@@ -2197,4 +2150,4 @@ async def startup():
     )
     await ensure_vapid_keys()
     _sync_task = asyncio.create_task(background_sync_loop())
-    log.info("Mail Manager API v2 ready — db=%s", db_name)
+    log.info("startup: info")

@@ -4,6 +4,12 @@
 
 services:
   mail-manager:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     image: docker.io/matt7046/mail-manager:2.0.0
     build:
       context: .

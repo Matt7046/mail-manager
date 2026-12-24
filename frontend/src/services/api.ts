@@ -6,6 +6,30 @@ const BASE =
 
 
 
+let expire: (() => void) | undefined;
+
+export function onExpiry(handler?: () => void) {
+  expire = handler;
+}
+
+async function sessionFetch(url: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set('X-Colors-App', '1');
+  const response = await fetch(url, { ...init, credentials: 'include', headers });
+  if (response.status === 401 && !url.includes('/auth/')) expire?.();
+  return response;
+}
+
+export async function currentUser(): Promise<string | null> {
+  const response = await sessionFetch(BASE + '/api' + '/auth/session');
+  return response.ok ? (await response.json()).email : null;
+}
+
+export async function revokeSession() {
+  const response = await sessionFetch(BASE + '/api' + '/auth/logout', { method: 'POST' });
+  if (!response.ok) throw new Error('Disconnessione non riuscita');
+}
+
 async function parseError(res: Response, rawText: string, data: any): Promise<never> {
   if (res.status === 413) {
     throw new Error(
@@ -33,7 +57,7 @@ async function parseError(res: Response, rawText: string, data: any): Promise<ne
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await sessionFetch(`${BASE}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -58,7 +82,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** POST multipart (non impostare Content-Type: il browser aggiunge il boundary). */
 async function reqForm<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await sessionFetch(`${BASE}${path}`, {
     method: 'POST',
     body: form,
   });
@@ -173,11 +197,11 @@ export const api = {
 
     }),
 
-  listAccounts: (email: string, master_password: string) =>
+  listAccounts: (email: string) =>
 
     req<Account[]>(
 
-      `/api/accounts?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`,
+      `/api/accounts?email=${encodeURIComponent(email)}`,
 
     ),
 
@@ -191,19 +215,19 @@ export const api = {
 
     req<Account>(`/api/accounts/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
 
-  deleteAccount: (id: string, email: string, master_password: string) =>
+  deleteAccount: (id: string, email: string) =>
 
-    req(`/api/accounts/${id}?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`, {
+    req(`/api/accounts/${id}?email=${encodeURIComponent(email)}`, {
 
       method: 'DELETE',
 
     }),
 
-  testAccount: (id: string, email: string, master_password: string) =>
+  testAccount: (id: string, email: string) =>
 
     req<{ ok: boolean; inbox_count?: number }>(
 
-      `/api/accounts/${id}/test?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`,
+      `/api/accounts/${id}/test?email=${encodeURIComponent(email)}`,
 
       { method: 'POST' },
 
@@ -215,7 +239,7 @@ export const api = {
       microsoft: { configured: boolean; redirect_uri: string; client_id?: string };
     }>('/api/accounts/oauth/status'),
 
-  oauthStart: (provider: 'google' | 'microsoft', email: string, master_password: string) =>
+  oauthStart: (provider: 'google' | 'microsoft', email: string) =>
 
     req<{ authorize_url: string; state: string; provider: string }>(
 
@@ -225,7 +249,7 @@ export const api = {
 
         method: 'POST',
 
-        body: JSON.stringify({ email, master_password }),
+        body: JSON.stringify({ email }),
 
       },
 
@@ -235,7 +259,7 @@ export const api = {
 
     provider: 'google' | 'microsoft',
 
-    body: { email: string; master_password: string; code: string; state: string },
+    body: { email: string; code: string; state: string },
 
   ) =>
 
@@ -250,8 +274,6 @@ export const api = {
   listMessages: (params: {
 
     email: string;
-
-    master_password: string;
 
     account?: string;
 
@@ -269,8 +291,6 @@ export const api = {
 
       email: params.email,
 
-      master_password: params.master_password,
-
     });
 
     if (params.account) sp.set('account', params.account);
@@ -287,51 +307,49 @@ export const api = {
 
   },
 
-  getMessage: (id: string, email: string, master_password: string) =>
+  getMessage: (id: string, email: string) =>
     req<any>(
-      `/api/messages/${id}?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`,
+      `/api/messages/${id}?email=${encodeURIComponent(email)}`,
     ),
 
   attachmentDownloadUrl: (
     id: string,
     index: number,
     email: string,
-    master_password: string,
     filename?: string,
   ) => {
     const sp = new URLSearchParams({
       email,
-      master_password,
     });
     if (filename) sp.set('filename', filename);
     return `${BASE}/api/messages/${id}/attachments/${index}?${sp.toString()}`;
   },
 
-  trashMessage: (id: string, email: string, master_password: string) =>
+  trashMessage: (id: string, email: string) =>
 
     req<{ ok: boolean; folder: string }>(`/api/messages/${id}/trash`, {
 
       method: 'POST',
 
-      body: JSON.stringify({ email, master_password }),
+      body: JSON.stringify({ email }),
 
     }),
 
-  restoreMessage: (id: string, email: string, master_password: string) =>
+  restoreMessage: (id: string, email: string) =>
 
     req<{ ok: boolean; folder: string }>(`/api/messages/${id}/restore`, {
 
       method: 'POST',
 
-      body: JSON.stringify({ email, master_password }),
+      body: JSON.stringify({ email }),
 
     }),
 
-  deleteMessage: (id: string, email: string, master_password: string) =>
+  deleteMessage: (id: string, email: string) =>
 
     req<{ ok: boolean }>(
 
-      `/api/messages/${id}?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`,
+      `/api/messages/${id}?email=${encodeURIComponent(email)}`,
 
       { method: 'DELETE' },
 
@@ -343,21 +361,21 @@ export const api = {
   /** Invio con allegati binari (evita base64 JSON che può truncare i file). */
   sendMessageForm: (form: FormData) => reqForm<any>('/api/messages/send-form', form),
 
-  syncRun: (email: string, master_password: string) =>
+  syncRun: (email: string) =>
 
     req(
 
-      `/api/sync/run?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`,
+      `/api/sync/run?email=${encodeURIComponent(email)}`,
 
       { method: 'POST' },
 
     ),
 
-  listRules: (email: string, master_password: string) =>
+  listRules: (email: string) =>
 
     req<any[]>(
 
-      `/api/rules?email=${encodeURIComponent(email)}&master_password=${encodeURIComponent(master_password)}`,
+      `/api/rules?email=${encodeURIComponent(email)}`,
 
     ),
 

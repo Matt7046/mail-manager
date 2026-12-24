@@ -6,7 +6,7 @@ import { AuthProvider, useAuth } from '@/src/contexts/AuthContext';
 /** Focus da Service Worker: porta all'inbox e forza sync IMAP. */
 function NotificationClickBridge() {
   const router = useRouter();
-  const { masterPassword, isReady } = useAuth();
+  const { isAuthenticated, isReady } = useAuth();
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
@@ -20,7 +20,7 @@ function NotificationClickBridge() {
       } catch {
         /* ignore */
       }
-      if (masterPassword) {
+      if (isAuthenticated) {
         router.replace('/home');
       } else {
         router.replace('/login');
@@ -28,7 +28,7 @@ function NotificationClickBridge() {
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [router, masterPassword, isReady]);
+  }, [router, isAuthenticated, isReady]);
 
   return null;
 }

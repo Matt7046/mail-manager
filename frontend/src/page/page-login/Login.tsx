@@ -1,3 +1,4 @@
+import PrivacyNotice from '@/src/PrivacyNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Text,
@@ -27,7 +28,7 @@ export default function Login() {
   const {
     login,
     userEmail,
-    masterPassword,
+    isAuthenticated,
     isReady,
     isBiometricEnabled,
     authenticateWithBiometric,
@@ -47,13 +48,13 @@ export default function Login() {
 
   // Già sbloccato (sessione tab) → home
   useEffect(() => {
-    if (isReady && userEmail && masterPassword) {
+    if (isReady && userEmail && isAuthenticated) {
       router.replace('/home');
     }
-  }, [isReady, userEmail, masterPassword, router]);
+  }, [isReady, userEmail, isAuthenticated, router]);
 
   const handleBiometricLogin = useCallback(async () => {
-    if (biometricInProgress.current || masterPassword) return;
+    if (biometricInProgress.current || isAuthenticated) return;
     biometricInProgress.current = true;
     setLoading(true);
     try {
@@ -69,13 +70,13 @@ export default function Login() {
       biometricInProgress.current = false;
       setLoading(false);
     }
-  }, [authenticateWithBiometric, masterPassword, router]);
+  }, [authenticateWithBiometric, isAuthenticated, router]);
 
   const handleBiometricLoginRef = useRef(handleBiometricLogin);
   handleBiometricLoginRef.current = handleBiometricLogin;
 
   useEffect(() => {
-    if (!isReady || masterPassword) return;
+    if (!isReady || isAuthenticated) return;
 
     let cancelled = false;
 
@@ -106,7 +107,7 @@ export default function Login() {
     return () => {
       cancelled = true;
     };
-  }, [isReady, isBiometricEnabled, masterPassword]);
+  }, [isReady, isBiometricEnabled, isAuthenticated]);
 
   const onSubmit = async () => {
     if (!email.trim() || !password) {
@@ -137,6 +138,7 @@ export default function Login() {
       />
       <Text style={styles.title}>Mail Manager</Text>
       <Text style={styles.sub}>Accedi al tuo account</Text>
+      <PrivacyNotice/>
       <TextInput
         style={styles.input}
         placeholder="Email"

@@ -1,3 +1,4 @@
+import PrivacyNotice from '@/src/PrivacyNotice';
 import React, { useState } from 'react';
 import {
   Text,
@@ -51,6 +52,7 @@ export default function Setup() {
       />
       <Text style={styles.brand}>Nuovo account</Text>
       <Text style={styles.sub}>Crea un vault con email e master password</Text>
+      <PrivacyNotice/>
       <TextInput
         style={styles.input}
         placeholder="Email"

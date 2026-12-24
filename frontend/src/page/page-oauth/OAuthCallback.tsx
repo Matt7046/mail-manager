@@ -7,7 +7,6 @@ const OAUTH_KEY = 'mm_oauth_pending';
 
 type Pending = {
   email: string;
-  master_password: string;
   provider: 'google' | 'microsoft';
 };
 
@@ -54,14 +53,13 @@ export default function OAuthCallback({ provider }: { provider: 'google' | 'micr
       } catch {
         pending = null;
       }
-      if (!pending?.email || !pending?.master_password) {
+      if (!pending?.email || pending.provider !== provider) {
         setMsg('Sessione vault persa. Torna in Account, rifai login e riprova OAuth.');
         return;
       }
       try {
         const acc = await api.oauthComplete(provider, {
           email: pending.email,
-          master_password: pending.master_password,
           code: q.code,
           state: q.state,
         });

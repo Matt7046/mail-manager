@@ -73,7 +73,7 @@ function EmailHtmlBody({ html }: { html: string }) {
 
 export default function MessageDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { userEmail, masterPassword } = useAuth();
+  const { userEmail, isAuthenticated } = useAuth();
   const router = useRouter();
   const [msg, setMsg] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -82,9 +82,9 @@ export default function MessageDetail() {
 
   useEffect(() => {
     (async () => {
-      if (!id || !userEmail || !masterPassword) return;
+      if (!id || !userEmail || !isAuthenticated) return;
       try {
-        const data = await api.getMessage(id, userEmail, masterPassword);
+        const data = await api.getMessage(id, userEmail);
         setMsg(data);
       } catch (e: any) {
         Alert.alert('Errore', e.message);
@@ -92,7 +92,7 @@ export default function MessageDetail() {
         setLoading(false);
       }
     })();
-  }, [id, userEmail, masterPassword]);
+  }, [id, userEmail, isAuthenticated]);
 
   const inTrash = (msg?.folder || '').toLowerCase() === 'trash';
   const plain = cleanPlainText(msg?.body_text || '');
@@ -100,10 +100,10 @@ export default function MessageDetail() {
   const showHtml = !!html && html.length > 20;
 
   const moveToTrash = async () => {
-    if (!id || !userEmail || !masterPassword || busy) return;
+    if (!id || !userEmail || !isAuthenticated || busy) return;
     setBusy(true);
     try {
-      await api.trashMessage(id, userEmail, masterPassword);
+      await api.trashMessage(id, userEmail);
       router.back();
     } catch (e: any) {
       Alert.alert('Errore', e.message);
@@ -113,10 +113,10 @@ export default function MessageDetail() {
   };
 
   const restore = async () => {
-    if (!id || !userEmail || !masterPassword || busy) return;
+    if (!id || !userEmail || !isAuthenticated || busy) return;
     setBusy(true);
     try {
-      await api.restoreMessage(id, userEmail, masterPassword);
+      await api.restoreMessage(id, userEmail);
       router.back();
     } catch (e: any) {
       Alert.alert('Errore', e.message);
@@ -126,7 +126,7 @@ export default function MessageDetail() {
   };
 
   const deleteForever = () => {
-    if (!id || !userEmail || !masterPassword || busy) return;
+    if (!id || !userEmail || !isAuthenticated || busy) return;
     Alert.alert(
       'Elimina definitivamente',
       'Il messaggio verrà cancellato in modo permanente. Continuare?',
@@ -138,7 +138,7 @@ export default function MessageDetail() {
           onPress: async () => {
             setBusy(true);
             try {
-              await api.deleteMessage(id, userEmail, masterPassword);
+              await api.deleteMessage(id, userEmail);
               router.back();
             } catch (e: any) {
               Alert.alert('Errore', e.message);
@@ -152,14 +152,13 @@ export default function MessageDetail() {
   };
 
   const downloadAttachment = async (index: number, meta: any) => {
-    if (!id || !userEmail || !masterPassword || downloading !== null) return;
+    if (!id || !userEmail || !isAuthenticated || downloading !== null) return;
     setDownloading(index);
     try {
       const url = api.attachmentDownloadUrl(
         id,
         index,
         userEmail,
-        masterPassword,
         meta?.filename,
       );
       const filename = meta?.filename || `allegato-${index + 1}`;

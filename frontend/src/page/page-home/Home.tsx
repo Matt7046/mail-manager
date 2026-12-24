@@ -1,3 +1,4 @@
+import { Platform as ClientPlatform, Alert as SessionAlert } from 'react-native';
 import React, { createElement, useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -39,7 +40,7 @@ function feedback(title: string, message: string) {
 export default function Home() {
   const {
     userEmail,
-    masterPassword,
+    isAuthenticated,
     isReady,
     logout,
     enableNotifications,
@@ -72,23 +73,22 @@ export default function Home() {
   // Evita inbox vuota / "account non collegati" se si apre /home senza vault sbloccato
   useEffect(() => {
     if (!isReady) return;
-    if (!userEmail || !masterPassword) {
+    if (!userEmail || !isAuthenticated) {
       router.replace('/login');
     }
-  }, [isReady, userEmail, masterPassword, router]);
+  }, [isReady, userEmail, isAuthenticated, router]);
 
   const loadAccounts = useCallback(async () => {
-    if (!userEmail || !masterPassword) return;
-    const list = await api.listAccounts(userEmail, masterPassword);
+    if (!userEmail || !isAuthenticated) return;
+    const list = await api.listAccounts(userEmail);
     setAccounts(list);
     setAccountId((prev) => (prev && !list.some((a) => a.id === prev) ? '' : prev));
-  }, [userEmail, masterPassword]);
+  }, [userEmail, isAuthenticated]);
 
   const load = useCallback(async () => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     const data = await api.listMessages({
       email: userEmail,
-      master_password: masterPassword,
       account: accountId || undefined,
       q: q.trim() || undefined,
       unread: onlyUnread ? true : undefined,
@@ -97,16 +97,16 @@ export default function Home() {
     });
     setItems(data.items);
     lastCount.current = data.total ?? data.items.length;
-  }, [userEmail, masterPassword, q, folder, onlyUnread, onlyPec, accountId]);
+  }, [userEmail, isAuthenticated, q, folder, onlyUnread, onlyPec, accountId]);
 
   const loadRef = useRef(load);
   loadRef.current = load;
 
   const runSync = useCallback(
     async (silent = false) => {
-      if (!userEmail || !masterPassword) return;
+      if (!userEmail || !isAuthenticated) return;
       try {
-        const res: any = await api.syncRun(userEmail, masterPassword);
+        const res: any = await api.syncRun(userEmail);
         const n = res?.messages_inserted ?? 0;
         if (n > 0) {
           setSyncHint(`${n} nuov${n === 1 ? 'a' : 'e'} email sincronizzat${n === 1 ? 'a' : 'e'}`);
@@ -122,14 +122,14 @@ export default function Home() {
         setSyncHint(e.message);
       }
     },
-    [userEmail, masterPassword],
+    [userEmail, isAuthenticated],
   );
 
   // Cambio filtri → solo lista messaggi (veloce). Mai sync IMAP qui.
   useEffect(() => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     load().catch((e) => Alert.alert('Errore', e.message));
-  }, [load, userEmail, masterPassword]);
+  }, [load, userEmail, isAuthenticated]);
 
   // Sync IMAP solo all'ingresso in Home (e pull-to-refresh / intervallo)
   useFocusEffect(
@@ -147,12 +147,12 @@ export default function Home() {
   );
 
   useEffect(() => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     const id = setInterval(() => {
       runSync(true).catch(() => undefined);
     }, AUTO_SYNC_MS);
     return () => clearInterval(id);
-  }, [userEmail, masterPassword, runSync]);
+  }, [userEmail, isAuthenticated, runSync]);
 
   const onRefresh = useCallback(async () => {
     if (refreshingRef.current) return;
@@ -324,7 +324,7 @@ export default function Home() {
       timers.forEach(clearTimeout);
       detach();
     };
-  }, [finishPull, onWebWheel, resetPull, userEmail, masterPassword, items.length]);
+  }, [finishPull, onWebWheel, resetPull, userEmail, isAuthenticated, items.length]);
 
   const pullLabel = refreshing
     ? 'Sincronizzazione…'
@@ -363,7 +363,7 @@ export default function Home() {
     }
   };
 
-  if (!isReady || !userEmail || !masterPassword) {
+  if (!isReady || !userEmail || !isAuthenticated) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
         <Text style={{ color: '#888' }}>Caricamento…</Text>
@@ -382,14 +382,17 @@ export default function Home() {
                 <Text style={styles.link}>{pushBusy ? '…' : 'Notifiche'}</Text>
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity onPress={onToggleBiometric}>
+            {ClientPlatform.OS !== 'web' && (<TouchableOpacity onPress={onToggleBiometric}>
               <Text style={isBiometricEnabled ? styles.link : styles.linkMuted}>
                 {isBiometricEnabled ? 'Biometria ON' : 'Biometria'}
               </Text>
-            </TouchableOpacity>
+            </TouchableOpacity>)}
             <TouchableOpacity
               onPress={async () => {
-                await logout();
+                try { await logout(); } catch {
+                SessionAlert.alert('Sessione', 'Disconnessione non riuscita. Riprova quando sei online.');
+                return;
+              }
                 router.replace('/login');
               }}
             >
@@ -547,7 +550,7 @@ export default function Home() {
           }
           ListEmptyComponent={
             <Text style={styles.empty}>
-              {!userEmail || !masterPassword
+              {!userEmail || !isAuthenticated
                 ? 'Sessione non attiva. Reindirizzamento al login…'
                 : folder === 'trash'
                   ? 'Cestino vuoto.'
@@ -565,7 +568,7 @@ export default function Home() {
           renderItem={({ item }) => {
             const isSent =
               folder === 'sent' || (item.folder || '').toLowerCase() === 'sent';
-            const seenFlag = item.flags?.seen;
+            const seenFlag: unknown = item.flags?.seen;
             const isUnread =
               !isSent &&
               !(seenFlag === true || seenFlag === 1 || seenFlag === '1' || seenFlag === 'true');

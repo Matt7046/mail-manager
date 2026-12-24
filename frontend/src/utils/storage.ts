@@ -31,7 +31,7 @@ export const storage = {
   async secureGet(key: string, fallback: string | null = null): Promise<string | null> {
     try {
       if (Platform.OS === 'web') {
-        return this.getItem(`sec_${key}`, fallback);
+        return fallback;
       }
       const SecureStore = await secureStore();
       const raw = await SecureStore.getItemAsync(key);
@@ -48,7 +48,7 @@ export const storage = {
 
   async secureSet(key: string, value: string): Promise<void> {
     if (Platform.OS === 'web') {
-      await this.setItem(`sec_${key}`, value);
+      await AsyncStorage.removeItem(`sec_${key}`);
       return;
     }
     const SecureStore = await secureStore();

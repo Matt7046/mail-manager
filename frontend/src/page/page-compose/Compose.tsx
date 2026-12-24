@@ -64,7 +64,7 @@ async function fileToPending(file: File): Promise<PendingAttachment> {
 }
 
 export default function Compose() {
-  const { userEmail, masterPassword } = useAuth();
+  const { userEmail, isAuthenticated } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{ to?: string; subject?: string; replyTo?: string }>();
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -79,15 +79,15 @@ export default function Compose() {
 
   useEffect(() => {
     (async () => {
-      if (!userEmail || !masterPassword) return;
-      const list = await api.listAccounts(userEmail, masterPassword);
+      if (!userEmail || !isAuthenticated) return;
+      const list = await api.listAccounts(userEmail);
       setAccounts(list);
       if (list[0]) {
         setAccountId(list[0].id);
         setAsPec(list[0].type === 'pec');
       }
     })().catch((e) => Alert.alert('Errore', e.message));
-  }, [userEmail, masterPassword]);
+  }, [userEmail, isAuthenticated]);
 
   const selected = accounts.find((a) => a.id === accountId);
 
@@ -157,7 +157,7 @@ export default function Compose() {
   };
 
   const send = async () => {
-    if (!userEmail || !masterPassword) {
+    if (!userEmail || !isAuthenticated) {
       feedback('Invio', 'Sessione scaduta: effettua di nuovo il login.');
       return;
     }
@@ -175,7 +175,6 @@ export default function Compose() {
         // Multipart binario: evita JSON+base64 (troncamenti / overhead)
         const form = new FormData();
         form.append('email', userEmail);
-        form.append('master_password', masterPassword);
         form.append('account_id', accountId);
         form.append('to', to);
         form.append('subject', subject);
@@ -191,7 +190,6 @@ export default function Compose() {
       } else {
         await api.sendMessage({
           email: userEmail,
-          master_password: masterPassword,
           account_id: accountId,
           to: to.split(',').map((s) => s.trim()).filter(Boolean),
           subject,

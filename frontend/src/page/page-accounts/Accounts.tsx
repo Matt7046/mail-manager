@@ -82,7 +82,7 @@ function providerFromAccount(a: Account): Provider {
 }
 
 export default function Accounts() {
-  const { userEmail, masterPassword, isReady } = useAuth();
+  const { userEmail, isAuthenticated, isReady } = useAuth();
   const router = useRouter();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -102,15 +102,15 @@ export default function Accounts() {
 
   useEffect(() => {
     if (!isReady) return;
-    if (!userEmail || !masterPassword) {
+    if (!userEmail || !isAuthenticated) {
       router.replace('/login');
     }
-  }, [isReady, userEmail, masterPassword, router]);
+  }, [isReady, userEmail, isAuthenticated, router]);
 
   const load = useCallback(async () => {
-    if (!userEmail || !masterPassword) return;
-    setAccounts(await api.listAccounts(userEmail, masterPassword));
-  }, [userEmail, masterPassword]);
+    if (!userEmail || !isAuthenticated) return;
+    setAccounts(await api.listAccounts(userEmail));
+  }, [userEmail, isAuthenticated]);
 
   useFocusEffect(
     useCallback(() => {
@@ -128,7 +128,7 @@ export default function Accounts() {
   );
 
   const startOauth = async (providerOauth: 'google' | 'microsoft') => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     if (Platform.OS !== 'web' || typeof window === 'undefined') {
       setStatus({
         ok: false,
@@ -161,7 +161,6 @@ export default function Accounts() {
     try {
       const pending = {
         email: userEmail,
-        master_password: masterPassword,
         provider: providerOauth,
       };
       const raw = JSON.stringify(pending);
@@ -174,7 +173,6 @@ export default function Accounts() {
       const { authorize_url } = await api.oauthStart(
         providerOauth,
         userEmail,
-        masterPassword,
       );
       window.location.assign(authorize_url);
     } catch (e: any) {
@@ -216,7 +214,7 @@ export default function Accounts() {
   };
 
   const save = async () => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     const p = PRESETS[provider];
     const host = provider === 'other' ? customHost : p.imap_host;
     const addr = address.trim().toLowerCase();
@@ -245,7 +243,6 @@ export default function Accounts() {
 
     const payload: Record<string, unknown> = {
       email: userEmail,
-      master_password: masterPassword,
       label: label || provider,
       address: addr,
       account_type: isPec
@@ -289,9 +286,9 @@ export default function Accounts() {
   };
 
   const remove = async (id: string) => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     try {
-      await api.deleteAccount(id, userEmail, masterPassword);
+      await api.deleteAccount(id, userEmail);
       if (editingId === id) resetForm();
       await load();
       setStatus({ ok: true, text: 'Account rimosso' });
@@ -301,15 +298,15 @@ export default function Accounts() {
   };
 
   const test = async (id: string) => {
-    if (!userEmail || !masterPassword) return;
+    if (!userEmail || !isAuthenticated) return;
     setTestingId(id);
     setStatus({ ok: true, text: 'Test IMAP in corso…' });
     try {
-      const data = await api.testAccount(id, userEmail, masterPassword);
+      const data = await api.testAccount(id, userEmail);
       const okMsg = `IMAP OK — INBOX: ${data.inbox_count ?? '?'} messaggi. Avvio sync…`;
       setStatus({ ok: true, text: okMsg });
       notify('IMAP OK', okMsg);
-      const sync: any = await api.syncRun(userEmail, masterPassword);
+      const sync: any = await api.syncRun(userEmail);
       if (sync?.errors?.length) {
         setStatus({ ok: false, text: `IMAP ok, sync parziale: ${sync.errors.join(' | ')}` });
       } else {

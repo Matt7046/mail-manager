@@ -5,7 +5,7 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { oauthCallbackPathFromQuery } from '@/src/lib/oauthStrayRedirect';
 
 export default function Index() {
-  const { masterPassword, bootstrap, isReady } = useAuth();
+  const { isAuthenticated, bootstrap, isReady } = useAuth();
   const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
@@ -16,7 +16,7 @@ export default function Index() {
         setTarget(oauthPath);
         return;
       }
-      if (masterPassword) {
+      if (isAuthenticated) {
         setTarget('/home');
         return;
       }
@@ -24,7 +24,7 @@ export default function Index() {
       // Always show login (Accedi + Crea nuovo account) — never force setup alone.
       setTarget('/login');
     })().catch(() => setTarget('/login'));
-  }, [masterPassword, bootstrap, isReady]);
+  }, [isAuthenticated, bootstrap, isReady]);
 
   if (!target) {
     return (

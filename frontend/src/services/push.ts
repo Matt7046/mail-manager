@@ -117,7 +117,6 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 
 export async function enablePushNotifications(
   email: string,
-  masterPassword: string,
 ): Promise<PushEnableResult> {
   if (typeof window === 'undefined') {
     return { ok: false, reason: 'no-window', message: reasonMessage('no-window') };
@@ -202,10 +201,10 @@ export async function enablePushNotifications(
 
   const res = await fetch(`${apiBase()}/api/push/subscribe`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Colors-App': '1' },
     body: JSON.stringify({
       email,
-      master_password: masterPassword,
       endpoint: json.endpoint,
       keys: json.keys,
       expiration_time: json.expirationTime ?? null,

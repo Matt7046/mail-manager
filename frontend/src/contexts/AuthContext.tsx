@@ -1,3 +1,4 @@
+import { currentUser, revokeSession, onExpiry } from '@/src/services/api';
 import React, {
   createContext,
   useContext,
@@ -16,16 +17,12 @@ import {
   registerServiceWorker,
   type PushEnableResult,
 } from '@/src/services/push';
-import {
-  clearVaultSession,
-  readVaultSession,
-  writeVaultSession,
-} from '@/src/lib/vaultSession';
+import { cleanOldSession } from '@/src/lib/vaultSession';
 import { storage } from '@/src/utils/storage';
 
 type AuthCtx = {
   userEmail: string | null;
-  masterPassword: string | null;
+  isAuthenticated: boolean;
   isReady: boolean;
   isBiometricEnabled: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -44,7 +41,16 @@ const BIO_FLAG = 'mm_biometric_enabled';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [masterPassword, setMasterPassword] = useState<string | null>(null);
+  // The opt-in native biometric flow uses the OS keychain. Browsers only get an HttpOnly cookie.
+  const nativeSecret = useRef<string | null>(null);
+  useEffect(() => {
+    onExpiry(() => {
+      nativeSecret.current = null;
+      setIsAuthenticated(false);
+    });
+    return () => onExpiry(undefined);
+  }, []);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [isBiometricEnabled, setIsBiometricEnabled] = useState(false);
   const biometricAuthInFlight = useRef<Promise<void> | null>(null);
@@ -56,24 +62,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!cancelled) setIsBiometricEnabled(enabled);
 
       if (Platform.OS === 'web') {
+        cleanOldSession();
+        setIsBiometricEnabled(false);
+        await AsyncStorage.multiRemove(['sec_master_password', 'sec_user_email', BIO_FLAG]);
         registerServiceWorker().catch(() => undefined);
-        // Con biometrica attiva non auto-sbloccare: serve Hello / Face ID su Login
-        if (!enabled) {
-          const session = readVaultSession();
-          if (session) {
-            if (!cancelled) {
-              setUserEmail(session.email);
-              setMasterPassword(session.masterPassword);
-              setIsReady(true);
-            }
-            return;
-          }
-        } else {
-          // Prefill email da vault / storage senza sbloccare la master
-          const session = readVaultSession();
-          const savedEmail =
-            session?.email || (await AsyncStorage.getItem(EMAIL_KEY)) || null;
-          if (savedEmail && !cancelled) setUserEmail(savedEmail);
+        const email = await currentUser();
+        if (email && !cancelled) {
+          setUserEmail(email);
+          setIsAuthenticated(true);
         }
       }
       if (!cancelled) setIsReady(true);
@@ -93,30 +89,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         message: 'Le notifiche push sono disponibili nella versione web / PWA.',
       };
     }
-    if (!userEmail || !masterPassword) {
+    if (!userEmail || !isAuthenticated) {
       return {
         ok: false,
         reason: 'no-auth',
         message: 'Effettua il login prima di attivare le notifiche.',
       };
     }
-    return enablePushNotifications(userEmail, masterPassword);
-  }, [userEmail, masterPassword]);
+    return enablePushNotifications(userEmail);
+  }, [userEmail, isAuthenticated]);
 
   const bootstrap = useCallback(async () => {
     const saved =
-      (Platform.OS === 'web' ? readVaultSession()?.email : null) ||
       (await AsyncStorage.getItem(EMAIL_KEY));
     const check = await api.checkSetup();
     setIsReady(true);
     return { setupDone: check.setup_done, savedEmail: saved || '' } as any;
   }, []);
 
-  const afterAuth = useCallback(async (email: string, password: string) => {
+  const afterAuth = useCallback(async (email: string) => {
     await AsyncStorage.setItem(EMAIL_KEY, email);
     if (Platform.OS === 'web') {
-      writeVaultSession(email, password);
-      enablePushNotifications(email, password).catch(() => undefined);
+      enablePushNotifications(email).catch(() => undefined);
     }
   }, []);
 
@@ -125,8 +119,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const e = email.trim().toLowerCase();
       await api.login(e, password);
       setUserEmail(e);
-      setMasterPassword(password);
-      await afterAuth(e, password);
+      nativeSecret.current = Platform.OS === 'web' ? null : password;
+      setIsAuthenticated(true);
+      await afterAuth(e);
     },
     [afterAuth],
   );
@@ -136,50 +131,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const e = email.trim().toLowerCase();
       await api.setup(e, password);
       setUserEmail(e);
-      setMasterPassword(password);
-      await afterAuth(e, password);
+      nativeSecret.current = Platform.OS === 'web' ? null : password;
+      setIsAuthenticated(true);
+      await afterAuth(e);
     },
     [afterAuth],
   );
 
   const logout = useCallback(async () => {
-    setMasterPassword(null);
+    await revokeSession();
+    nativeSecret.current = null;
+    setIsAuthenticated(false);
     // tieni email per prefill login / biometrica
-    clearVaultSession();
   }, []);
 
   const enableBiometric = useCallback(async () => {
-    if (!masterPassword || !userEmail) {
+    if (!isAuthenticated || !userEmail) {
       throw new Error('Accedi prima di abilitare la biometrica');
     }
 
+    if (Platform.OS === 'web' || !nativeSecret.current) {
+      throw new Error('Sul web usa il gestore password del browser. Lo sblocco biometrico è disponibile nell’app nativa.');
+    }
     const hasHardware = await LocalAuthentication.hasHardwareAsync();
     const isEnrolled = await LocalAuthentication.isEnrolledAsync();
 
     if (hasHardware && isEnrolled) {
-      await storage.secureSet('master_password', masterPassword);
+      await storage.secureSet('master_password', nativeSecret.current);
       await storage.secureSet('user_email', userEmail);
       await storage.setItem(BIO_FLAG, 'true');
       setIsBiometricEnabled(true);
       return;
     }
 
-    const { isWebPlatformAuthAvailable, registerWebPlatformAuth } = await import(
-      '@/src/utils/webBiometric'
-    );
-    if (await isWebPlatformAuthAvailable()) {
-      await registerWebPlatformAuth(userEmail);
-      await storage.secureSet('master_password', masterPassword);
-      await storage.secureSet('user_email', userEmail);
-      await storage.setItem(BIO_FLAG, 'true');
-      setIsBiometricEnabled(true);
-      return;
-    }
-
-    throw new Error(
-      'Biometrica non disponibile. Su PC serve Windows Hello (o Touch ID) nel browser.',
-    );
-  }, [masterPassword, userEmail]);
+    throw new Error('Biometria non disponibile sul dispositivo.');
+  }, [isAuthenticated, userEmail]);
 
   const disableBiometric = useCallback(async () => {
     await storage.secureSet('master_password', '');
@@ -260,7 +246,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       userEmail,
-      masterPassword,
+      isAuthenticated,
       isReady,
       isBiometricEnabled,
       login,
@@ -274,7 +260,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       userEmail,
-      masterPassword,
+      isAuthenticated,
       isReady,
       isBiometricEnabled,
       login,
