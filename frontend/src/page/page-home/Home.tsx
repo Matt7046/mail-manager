@@ -1,3 +1,4 @@
+import PrivacyPanel from '../../PrivacyPanel';
 import { Platform as ClientPlatform, Alert as SessionAlert } from 'react-native';
 import React, { createElement, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -400,6 +401,7 @@ export default function Home() {
             </TouchableOpacity>
           </View>
           <View style={styles.headerActions}>
+            <PrivacyPanel mail/>
             <TouchableOpacity onPress={() => router.push('/compose')}>
               <Text style={styles.link}>Scrivi</Text>
             </TouchableOpacity>

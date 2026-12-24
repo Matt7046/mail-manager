@@ -655,7 +655,13 @@ async def delete_account(account_id: str, email: EmailStr):
         oid = ObjectId(account_id)
     except InvalidId as exc:
         raise HTTPException(400, "ID non valido") from exc
-    await db.messages.delete_many({"account_id": account_id, "user_email": email.lower()})
+    if not await db.accounts.find_one({"_id": oid, "user_email": email.lower()}, {"_id": 1}):
+        raise HTTPException(404, "Account non trovato")
+    account_id = str(oid)
+    scope = {"account_id": account_id, "user_email": email.lower()}
+    await db.messages.delete_many(scope)
+    await db.outbox.delete_many(scope)
+    await db.rules.delete_many({"match_account_id": account_id, "user_email": email.lower()})
     res = await db.accounts.delete_one({"_id": oid, "user_email": email.lower()})
     if res.deleted_count == 0:
         raise HTTPException(404, "Account non trovato")
@@ -1942,6 +1948,8 @@ async def purge_demo_messages(email: EmailStr):
     return {"ok": True, "deleted": res.deleted_count}
 
 
+from privacy_controls import attach_privacy
+attach_privacy(api, db, sessions, require_user, pwd_context, enc_key, mail=True)
 app.include_router(api)
 
 _sync_task = None
