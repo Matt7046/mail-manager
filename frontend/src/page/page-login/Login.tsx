@@ -83,18 +83,9 @@ export default function Login() {
     const checkBiometric = async () => {
       const hasHardware = await LocalAuthentication.hasHardwareAsync();
       const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-      let webOk = false;
-      if (Platform.OS === 'web') {
-        try {
-          const { isWebPlatformAuthAvailable } = await import('@/src/utils/webBiometric');
-          webOk = await isWebPlatformAuthAvailable();
-        } catch {
-          /* ignore */
-        }
-      }
       if (cancelled) return;
 
-      const canUse = ((hasHardware && isEnrolled) || webOk) && isBiometricEnabled;
+      const canUse = Platform.OS !== 'web' && hasHardware && isEnrolled && isBiometricEnabled;
       setBiometricAvailable(canUse);
 
       if (canUse && !autoBiometricAttempted.current) {

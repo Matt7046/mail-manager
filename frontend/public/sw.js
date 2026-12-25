@@ -1,4 +1,4 @@
-const CACHE = "mail-manager-v13-privacy";
+const CACHE = "mail-manager-v14-session-push";
 const PRECACHE = [
   "/",
   "/manifest.webmanifest",

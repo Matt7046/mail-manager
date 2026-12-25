@@ -11,7 +11,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { api, Account } from '@/src/services/api';
-import { OAUTH_KEY } from '@/src/page/page-oauth/OAuthCallback';
+import { startPending, clearPending } from '@/src/lib/vaultSession';
 
 type Provider = 'gmail' | 'outlook' | 'aruba' | 'legalmail' | 'postecert' | 'intesi' | 'other';
 
@@ -159,24 +159,15 @@ export default function Accounts() {
           : 'Reindirizzamento a Microsoft…',
     });
     try {
-      const pending = {
-        email: userEmail,
-        provider: providerOauth,
-      };
-      const raw = JSON.stringify(pending);
-      try {
-        sessionStorage.setItem(OAUTH_KEY, raw);
-        localStorage.setItem(OAUTH_KEY, raw);
-      } catch {
-        /* ignore */
-      }
       const { authorize_url } = await api.oauthStart(
         providerOauth,
         userEmail,
       );
+      startPending(providerOauth);
       window.location.assign(authorize_url);
     } catch (e: any) {
       setOauthBusy(null);
+      clearPending();
       setStatus({ ok: false, text: e?.message || 'Avvio OAuth fallito' });
       notify('OAuth', e?.message || 'Avvio OAuth fallito');
     }

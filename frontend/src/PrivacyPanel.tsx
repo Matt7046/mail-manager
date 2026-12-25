@@ -11,12 +11,13 @@ export default function PrivacyPanel({ mail = false }: { mail?: boolean }) {
   if (Platform.OS !== 'web') return null;
   const clear = () => { setPassword(''); setNext(''); setConfirm(''); };
   const close = () => { if (!busy) { clear(); setNote(''); setOpen(false); } };
-  const request = async (op: 'change' | 'export') => {
+  const request = async (op: 'change' | 'export' | 'disconnect') => {
     if (busy) return;
     if (!password) return setNote('Inserisci la password master attuale.');
     if (op === 'change' && (next.length < 12 || next !== confirm))
       return setNote('Inserisci due volte la stessa nuova password di almeno 12 caratteri.');
     if (op === 'export' && !window.confirm('Il file JSON contiene dati personali leggibili. Salvalo solo su un dispositivo privato. Continuare?')) return;
+    if (op === 'disconnect' && !window.confirm('Chiudere le altre sessioni e revocare lo sblocco dell’app nativa? La password master e le passkey resteranno invariate.')) return;
     setBusy(true);
     setNote('');
     try {
@@ -42,7 +43,8 @@ export default function PrivacyPanel({ mail = false }: { mail?: boolean }) {
       } else {
         const data = await res.json();
         if (data.ok !== true) throw new Error('Cambio non confermato.');
-        setNote('Password master aggiornata. Le altre sessioni sono state chiuse.');
+        setNote(op === 'change' ? 'Password master aggiornata. Altre sessioni chiuse e sblocco nativo revocato.'
+          : 'Altre sessioni chiuse e sblocco nativo revocato.');
       }
     } catch (e: any) { setNote(e.message || 'Richiesta non riuscita.'); }
     finally { clear(); setBusy(false); }
@@ -67,6 +69,7 @@ export default function PrivacyPanel({ mail = false }: { mail?: boolean }) {
             <TextInput secureTextEntry autoComplete="new-password" style={input} editable={!busy} accessibilityLabel="Nuova password" placeholder="Nuova password, almeno 12 caratteri" placeholderTextColor="#a5b7cd" value={next} onChangeText={setNext}/>
             <TextInput secureTextEntry autoComplete="new-password" style={input} editable={!busy} accessibilityLabel="Ripeti la password" placeholder="Ripeti la nuova password" placeholderTextColor="#a5b7cd" value={confirm} onChangeText={setConfirm}/>
             <Pressable disabled={busy} onPress={() => request('change')} style={{padding:12,borderRadius:8,backgroundColor:'#6ae1d7'}}><Text style={{textAlign:'center',color:'#10192c',fontWeight:'700'}}>Cambia password master</Text></Pressable>
+            <Pressable disabled={busy} onPress={() => request('disconnect')}><Text style={action}>Chiudi le altre sessioni e revoca lo sblocco nativo</Text></Pressable>
             {!!(busy || note) && <Text accessibilityLiveRegion="polite" style={{color:'#ffdc96'}}>{busy ? 'Operazione in corso…' : note}</Text>}
             <Text style={{color,lineHeight:20}}>{mail ? 'Include profilo, caselle, regole, registro invii e intestazioni. Esclude corpi, allegati, token e password.' : 'Include profilo, nomi, utenti, URL, categorie e tag. Esclude password, note e passkey.'}</Text>
             <Pressable disabled={busy} onPress={() => request('export')}><Text style={action}>Scarica il riepilogo JSON</Text></Pressable>

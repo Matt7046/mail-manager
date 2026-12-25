@@ -11,15 +11,15 @@ Sibling di [Password Manager](https://github.com/Matt7046/password-manager) e [A
 ## Funzionalità
 
 - Auth vault con **master password**
-- **Biometria** (come Password Manager): Windows Hello / Face ID / impronta via WebAuthn o `expo-local-authentication`. Si abilita da Home → **Biometria**; al login successivo usa **Usa biometrica** (o prompt automatico)
-- Sessione tab in PWA (con biometria attiva serve Hello/password dopo Esci)
+- **App nativa**. Lo sblocco biometrico facoltativo protegge una credenziale revocabile tramite il sistema operativo.
+- **Web e PWA**. Accedi con la password master. Il browser può offrire il suo gestore password. Mail Manager non registra passkey web.
 - Account: **OAuth Google / Microsoft** (IMAP/SMTP XOAUTH2), IMAP password, **PEC** (preset Aruba, Legalmail, Intesi, …)
 - Inbox unificata con cartelle **Ricevute / Inviate / Cestino**
 - Filtri combinabili: account, non lette, PEC; ricerca
 - Dettaglio messaggio (HTML + immagini CID), allegati, flag letto
 - Compose da qualsiasi account (anche PEC) + tracking ricevute
 - Sync IMAP periodico (INBOX + Sent, inclusa Posta inviata Gmail) e pull-to-refresh
-- Web Push su nuova mail; PWA installabile
+- Web Push facoltativo per la sola sessione corrente. Usa **Attiva notifiche** dopo ogni accesso. PWA installabile.
 - Export messaggio (ZIP), regole semplici
 
 Dettagli OAuth: [`backend/OAUTH.md`](backend/OAUTH.md).
@@ -82,4 +82,23 @@ Guida: [`backend/bat/deploy/README.md`](backend/bat/deploy/README.md).
 
 - Password IMAP e token OAuth cifrati (chiave da email vault + `SERVER_SECRET`)
 - Body messaggi cifrati a riposo dove previsto
-- Biometria: WebAuthn / hardware come gate locale; la master password resta la chiave API (salvata in storage sicuro solo dopo abilitazione)
+- Il logout revoca la sessione e scollega gli avvisi di quel browser. Se sei offline, torna online e verifica la conferma prima di lasciare una postazione condivisa.
+
+### Sblocco nativo e revoca
+
+Al primo avvio della versione aggiornata l'app nativa rimuove le vecchie
+credenziali locali. Accedi con la master e riattiva la biometria solo su un
+telefono personale protetto. L'abilitazione richiede la biometria forte del
+dispositivo e sostituisce la credenziale nativa precedente per questo account.
+L'app affida a SecureStore un valore casuale protetto dalla biometria. Il server
+ne conserva l'impronta per un massimo di 30 giorni. Al termine accedi di nuovo
+con la password e riabilita lo sblocco.
+
+Esci chiude la sessione corrente. Per revocare anche l'accesso rapido, disabilita
+la biometria nell'app oppure apri **Dati** sul web, conferma la master e scegli
+**Chiudi le altre sessioni e revoca lo sblocco nativo**. Cambiare la master
+revoca lo sblocco nativo e le altre sessioni. Le passkey web eventualmente
+registrate in Password Manager si gestiscono separatamente.
+
+Per aggiornare, installa prima l'API e poi i client. I vecchi client nativi
+potrebbero ancora usare la modalità precedente fino al loro aggiornamento.

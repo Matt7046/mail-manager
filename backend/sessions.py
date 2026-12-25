@@ -21,6 +21,7 @@ class Sessions:
         self.cookie = "__Host-" + service + "-session"
         self.origin = "https://" + service + ".colorsdev.tech"
         self.active = OrderedDict()
+        self.push_store = None
         self.current = ContextVar("current_session", default=None)
         app.middleware("http")(self.guard)
         router.add_api_route("/auth/session", self.info, methods=["GET"])
@@ -83,10 +84,27 @@ class Sessions:
             if record[0] == email.lower():
                 self.active.pop(key, None)
 
+    def can_notify(self, binding, owner):
+        """Do not refresh idle time when the background worker checks a subscription."""
+        if not isinstance(binding, bytes):
+            return False
+        row = self.active.get(binding)
+        return bool(row and row[0] == owner and monotonic() < min(row[1] + IDLE, row[2]))
+
     async def info(self):
         return {"email": self.require()}
 
     async def logout(self, response: Response):
-        self.active.pop(self.current.get(), None)
+        key = self.current.get()
+        row = self.active.pop(key, None)
+        if key and row and self.push_store is not None:
+            import asyncio
+            import logging
+            try:
+                await asyncio.wait_for(self.push_store.delete_many(
+                    {"user_email": row[0], "session_binding": key}), timeout=2)
+            except Exception:
+                # The revoked key cannot pass can_notify. The TTL handles stale metadata.
+                logging.getLogger(__name__).warning("Cleanup of push metadata deferred")
         response.delete_cookie(self.cookie, path="/", secure=True, httponly=True, samesite="strict")
         return {"ok": True}

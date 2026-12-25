@@ -12,6 +12,11 @@
       "resizeMode": "contain",
       "backgroundColor": "#0b1220"
     },
+    "ios": {
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Proteggi lo sblocco di Mail Manager su questo dispositivo."
+      }
+    },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",

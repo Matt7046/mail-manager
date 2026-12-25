@@ -1,14 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { api } from '@/src/services/api';
-
-const OAUTH_KEY = 'mm_oauth_pending';
-
-type Pending = {
-  email: string;
-  provider: 'google' | 'microsoft';
-};
+import { api, currentUser } from '@/src/services/api';
+import { clearPending } from '@/src/lib/vaultSession';
 
 function readQuery(): { code?: string; state?: string; error?: string; errorDesc?: string } {
   if (typeof window === 'undefined') return {};
@@ -35,6 +29,7 @@ export default function OAuthCallback({ provider }: { provider: 'google' | 'micr
         error: (params.error as string) || readQuery().error,
         errorDesc: readQuery().errorDesc,
       };
+      clearPending();
       if (q.error) {
         setMsg(`OAuth annullato: ${q.errorDesc || q.error}`);
         return;
@@ -43,32 +38,11 @@ export default function OAuthCallback({ provider }: { provider: 'google' | 'micr
         setMsg('Parametri OAuth mancanti (code/state).');
         return;
       }
-      let pending: Pending | null = null;
       try {
-        const raw =
-          (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(OAUTH_KEY)) ||
-          (typeof localStorage !== 'undefined' && localStorage.getItem(OAUTH_KEY)) ||
-          null;
-        pending = raw ? JSON.parse(raw) : null;
-      } catch {
-        pending = null;
-      }
-      if (!pending?.email || pending.provider !== provider) {
-        setMsg('Sessione vault persa. Torna in Account, rifai login e riprova OAuth.');
-        return;
-      }
-      try {
-        const acc = await api.oauthComplete(provider, {
-          email: pending.email,
-          code: q.code,
-          state: q.state,
-        });
-        try {
-          sessionStorage.removeItem(OAUTH_KEY);
-          localStorage.removeItem(OAUTH_KEY);
-        } catch {
-          /* ignore */
-        }
+        const email = await currentUser();
+        if (cancelled) return;
+        if (!email) throw new Error('Sessione scaduta. Rientra e riprova il collegamento.');
+        const acc = await api.oauthComplete(provider, { email, code: q.code, state: q.state });
         if (cancelled) return;
         setMsg(`Collegato ${acc.address}. Reindirizzo…`);
         setTimeout(() => router.replace('/accounts'), 800);
@@ -99,5 +73,3 @@ const styles = StyleSheet.create({
   },
   text: { color: '#eee', marginTop: 16, textAlign: 'center', lineHeight: 22 },
 });
-
-export { OAUTH_KEY };

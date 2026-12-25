@@ -319,6 +319,7 @@ async def resolve_mailbox_creds(acc: dict, vault_email: str) -> Tuple[str, Optio
 app = FastAPI(title="Mail Manager API", version="2.0.0")
 api = APIRouter(prefix="/api")
 sessions = Sessions(app, api, "mail")
+sessions.push_store = db.push_subscriptions
 
 app.add_middleware(
     CORSMiddleware,
@@ -1778,6 +1779,8 @@ async def sync_accounts_for_user(
 async def _load_push_subs(email_l: str) -> List[Dict[str, Any]]:
     subs: List[Dict[str, Any]] = []
     async for s in db.push_subscriptions.find({"user_email": email_l}):
+        if not sessions.can_notify(s.get("session_binding"), email_l):
+            continue
         subs.append(
             {
                 "endpoint": s["endpoint"],
@@ -1881,6 +1884,8 @@ async def push_subscribe(body: PushSubscribeBody):
             "$set": {
                 "user_email": email,
                 "endpoint": body.endpoint,
+                "session_binding": sessions.current.get(),
+                "delete_after": datetime.utcnow() + timedelta(hours=8),
                 "keys": {
                     "p256dh": body.keys["p256dh"],
                     "auth": body.keys["auth"],
@@ -2156,6 +2161,10 @@ async def startup():
     await db.push_subscriptions.create_index(
         [("user_email", 1), ("endpoint", 1)], unique=True
     )
+    await db.push_subscriptions.create_index("delete_after", expireAfterSeconds=0)
+    # Retire unbound legacy subscriptions after a grace period. They cannot deliver.
+    await db.push_subscriptions.update_many({"delete_after": {"$exists": False}},
+        {"$set": {"delete_after": datetime.utcnow() + timedelta(hours=8)}})
     await ensure_vapid_keys()
     _sync_task = asyncio.create_task(background_sync_loop())
     log.info("startup: info")

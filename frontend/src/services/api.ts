@@ -20,6 +20,17 @@ async function sessionFetch(url: string, init?: RequestInit): Promise<Response> 
   return response;
 }
 
+export async function nativeDeviceRequest(action: 'enroll' | 'unlock' | 'revoke', body = {}) {
+  const response = await sessionFetch(BASE + '/api' + '/auth/device/' + action, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    if (response.status === 401 && action === 'unlock') return null;
+    throw new Error('Operazione non riuscita. Accedi con la password master e riprova.');
+  }
+  return response.json();
+}
+
 export async function currentUser(): Promise<string | null> {
   const response = await sessionFetch(BASE + '/api' + '/auth/session');
   return response.ok ? (await response.json()).email : null;

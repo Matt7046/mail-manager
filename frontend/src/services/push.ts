@@ -220,8 +220,16 @@ export async function enablePushNotifications(
     };
   }
 
-  const tip = isIosDevice()
-    ? 'Notifiche attivate. Su iPhone usa la PWA dalla Home; lascia Safari/Chrome non in Force Quit.'
-    : 'Notifiche attivate su questo dispositivo (Web Push server-side).';
+  const tip = 'Avvisi attivi per questa sessione. Dopo un nuovo accesso riattivali da Notifiche.';
   return { ok: true, message: tip };
+}
+
+export async function detachBrowserPush() {
+  if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return;
+  const current = await reg.pushManager?.getSubscription();
+  if (current) await current.unsubscribe();
+  const shown = await reg.getNotifications?.();
+  shown?.forEach(item => item.close());
 }

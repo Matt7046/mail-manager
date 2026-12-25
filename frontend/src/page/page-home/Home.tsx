@@ -357,7 +357,7 @@ export default function Home() {
         feedback('Biometrica', 'Accesso biometrico disabilitato');
       } else {
         await enableBiometric();
-        feedback('Biometrica', 'Accesso biometrico abilitato (Windows Hello / Face ID)');
+        feedback('Biometrica', 'Sblocco biometrico attivo sul dispositivo.');
       }
     } catch (e: any) {
       feedback('Biometrica', e?.message || 'Operazione fallita');
@@ -380,10 +380,14 @@ export default function Home() {
           <View style={styles.headerActions}>
             {Platform.OS === 'web' ? (
               <TouchableOpacity onPress={onEnableNotifications} disabled={pushBusy}>
-                <Text style={styles.link}>{pushBusy ? '…' : 'Notifiche'}</Text>
+                <Text style={styles.link}>{pushBusy ? '…' : 'Attiva notifiche'}</Text>
               </TouchableOpacity>
             ) : null}
-            {ClientPlatform.OS !== 'web' && (<TouchableOpacity onPress={onToggleBiometric}>
+            {ClientPlatform.OS !== 'web' && (<TouchableOpacity onPress={() => {
+              if (isBiometricEnabled) { void onToggleBiometric(); return; }
+              Alert.alert('Abilitare lo sblocco biometrico?', 'Il dispositivo protegge una credenziale per 30 giorni. Sostituisce lo sblocco nativo precedente e puoi revocarla anche dal web.',
+                [{ text: 'Annulla', style: 'cancel' }, { text: 'Abilita', onPress: onToggleBiometric }]);
+            }}>
               <Text style={isBiometricEnabled ? styles.link : styles.linkMuted}>
                 {isBiometricEnabled ? 'Biometria ON' : 'Biometria'}
               </Text>
